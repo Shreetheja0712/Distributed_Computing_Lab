@@ -147,13 +147,38 @@ public class QuizClient {
             logEvent("Answer Submitted");
             quizService.submitAnswer(answerMessage);
 
-
             System.out.println("\nAnswer submitted successfully!");
 
-            System.out.println("\n===== CLIENT EVENT LOG =====");
+            // Keep client alive to receive score broadcasts and view deterministic results
+            while (true) {
+                System.out.println("\n===== QUIZ MENU =====");
+                System.out.println("1. View My Score");
+                System.out.println("2. View Server Event Log (Ordered)");
+                System.out.println("3. View Local Client Event Log");
+                System.out.println("4. Exit");
+                System.out.print("Enter choice: ");
 
-            for (Event event : eventLog) {
-                System.out.println(event);
+                String choice = scanner.nextLine().trim();
+
+                if (choice.equals("1")) {
+                    int score = quizService.getScore(participantId);
+                    System.out.println("\nYour Score (" + participantId + "): " + score);
+                } else if (choice.equals("2")) {
+                    List<Event> serverLog = quizService.getEventLog();
+                    System.out.println("\n===== SERVER EVENT LOG (DETERMINISTIC ORDER) =====");
+                    for (Event event : serverLog) {
+                        System.out.println(event);
+                    }
+                } else if (choice.equals("3")) {
+                    System.out.println("\n===== CLIENT EVENT LOG =====");
+                    for (Event event : eventLog) {
+                        System.out.println(event);
+                    }
+                } else if (choice.equals("4")) {
+                    break;
+                } else {
+                    System.out.println("Invalid choice. Try again.");
+                }
             }
 
         } catch (Exception e) {
@@ -165,7 +190,6 @@ public class QuizClient {
             e.printStackTrace();
 
         } finally {
-            scanner.close();
             if (callback != null) {
                 try {
                     UnicastRemoteObject.unexportObject(callback, true);

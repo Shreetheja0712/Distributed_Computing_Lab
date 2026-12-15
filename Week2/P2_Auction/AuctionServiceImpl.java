@@ -17,6 +17,7 @@ public class AuctionServiceImpl extends UnicastRemoteObject
 
     private double highestBid = 20000.0;
     private String highestBidder = "NONE";
+    private int highestBidTimestamp = 0;
 
     private final String itemName = "Laptop";
 
@@ -112,9 +113,10 @@ public class AuctionServiceImpl extends UnicastRemoteObject
 
             clock.tick();
             logEvent("Bid Received: " + bidderId
-                    + " = " + amount);
+                    + " = " + amount + " (clientTs=" + bid.getTimestamp() + ")");
 
-            if (amount <= highestBid) {
+            boolean wonTieBreaker = false;
+            if (amount < highestBid || (amount == highestBid && highestBidder.equals("NONE"))) {
 
                 clock.tick();
                 logEvent("Bid Rejected: " + bidderId);
@@ -124,10 +126,35 @@ public class AuctionServiceImpl extends UnicastRemoteObject
                         "REJECTED|Bid must exceed current highest bid",
                         clock.sendEvent()
                 );
+            } else if (amount == highestBid) {
+                // Deterministic tie-breaking: earlier Lamport timestamp wins;
+                // if timestamps are equal, lexicographically smaller bidderId wins.
+                int bidTs = bid.getTimestamp();
+                boolean newWins = (bidTs < highestBidTimestamp)
+                        || (bidTs == highestBidTimestamp
+                        && bidderId.compareTo(highestBidder) < 0);
+
+                clock.tick();
+                logEvent("Tie-Breaker Evaluated: " + bidderId + " (ts=" + bidTs + ") vs "
+                        + highestBidder + " (ts=" + highestBidTimestamp + ")");
+
+                if (!newWins) {
+                    clock.tick();
+                    logEvent("Bid Rejected (Tie-Breaker Lost): " + bidderId);
+
+                    return new Message(
+                            "AUCTION_SERVER",
+                            "REJECTED|Tie-breaker lost to " + highestBidder
+                                    + " (ts=" + highestBidTimestamp + ")",
+                            clock.sendEvent()
+                    );
+                }
+                wonTieBreaker = true;
             }
 
             highestBid = amount;
             highestBidder = bidderId;
+            highestBidTimestamp = bid.getTimestamp();
 
             clock.tick();
             logEvent("Highest Bid Updated: " + bidderId
@@ -145,9 +172,13 @@ public class AuctionServiceImpl extends UnicastRemoteObject
 
             logEvent("Bid Update Broadcast Prepared");
 
+            String ackText = wonTieBreaker
+                    ? "ACCEPTED|Won tie-breaker! Your bid is now the highest bid"
+                    : "ACCEPTED|Your bid is now the highest bid";
+
             acknowledgement = new Message(
                     "AUCTION_SERVER",
-                    "ACCEPTED|Your bid is now the highest bid",
+                    ackText,
                     clock.sendEvent()
             );
         }
@@ -188,44 +219,62 @@ public class AuctionServiceImpl extends UnicastRemoteObject
     }
 
     @Override
-    public synchronized Message endAuction(
+    public Message endAuction(
             int timestamp) throws RemoteException {
 
-        clock.receiveEvent(timestamp);
+        List<AuctionClientCallback> callbacks;
+        Message resultMessage;
 
-        if (!auctionActive) {
-            return new Message(
+        synchronized (this) {
+            clock.receiveEvent(timestamp);
+
+            if (!auctionActive) {
+                return new Message(
+                        "AUCTION_SERVER",
+                        "Auction already ended",
+                        clock.sendEvent()
+                );
+            }
+
+            auctionActive = false;
+
+            clock.tick();
+            logEvent("Auction Ended");
+
+            String result;
+
+            if (highestBidder.equals("NONE")) {
+                result = "No winner";
+            } else {
+                result = "Winner: " + highestBidder
+                        + " | Winning Bid: " + highestBid;
+            }
+
+            clock.tick();
+            logEvent(result);
+
+            callbacks = new ArrayList<>(bidders.values());
+            resultMessage = new Message(
                     "AUCTION_SERVER",
-                    "Auction already ended",
+                    result,
                     clock.sendEvent()
             );
         }
 
-        auctionActive = false;
-
-        clock.tick();
-        logEvent("Auction Ended");
-
-        String result;
-
-        if (highestBidder.equals("NONE")) {
-            result = "No winner";
-        } else {
-            result = "Winner: " + highestBidder
-                    + " | Winning Bid: " + highestBid;
+        // Notify all connected bidders of the final auction result.
+        for (AuctionClientCallback callback : callbacks) {
+            try {
+                callback.receiveAuctionResult(resultMessage);
+            } catch (RemoteException e) {
+                System.out.println("Unable to notify one bidder of auction result.");
+            }
         }
 
-        clock.tick();
-        logEvent(result);
-
-        return new Message(
-                "AUCTION_SERVER",
-                result,
-                clock.sendEvent()
-        );
+        return resultMessage;
     }
 
-    public synchronized List<Event> getServerEventLog() {
+    @Override
+    public synchronized List<Event> getServerEventLog() throws RemoteException {
 
         List<Event> copy = new ArrayList<>(eventLog);
 

@@ -21,6 +21,12 @@ public class QuizServiceImpl extends UnicastRemoteObject
     private final Set<String> answeredParticipants =
             new HashSet<>();
 
+    private final Map<String, Integer> submissionTimestamps =
+            new HashMap<>();
+
+    private final Map<String, Integer> lastBroadcastSentClock =
+            new HashMap<>();
+
     private final String question =
             "What is the main language used in Java RMI?";
 
@@ -128,8 +134,25 @@ public class QuizServiceImpl extends UnicastRemoteObject
             throw new RemoteException("Answer already submitted");
         }
 
-        // Record submission
+        // Record submission and detect concurrent submissions
+        int clientTimestamp = answer.getTimestamp();
+        int lastSentToThisClient =
+                lastBroadcastSentClock.getOrDefault(participantId, 0);
+
+        for (Map.Entry<String, Integer> entry : submissionTimestamps.entrySet()) {
+            String otherId = entry.getKey();
+            int otherTs = entry.getValue();
+            if (lastSentToThisClient == 0 || clientTimestamp <= lastSentToThisClient) {
+                logEvent(
+                        "Concurrent Answer Detected: " + participantId
+                        + " (ts=" + clientTimestamp + ") with "
+                        + otherId + " (ts=" + otherTs + ")"
+                );
+            }
+        }
+
         answeredParticipants.add(participantId);
+        submissionTimestamps.put(participantId, clientTimestamp);
 
         String[] parts = answer.getContent().split("\\|", 2);
 
@@ -189,6 +212,8 @@ public class QuizServiceImpl extends UnicastRemoteObject
                 );
 
                 callback.receiveScoreUpdate(update);
+
+                lastBroadcastSentClock.put(participantId, timestamp);
 
                 logEvent("Score Update Sent to " + participantId);
 

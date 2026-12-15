@@ -3,11 +3,25 @@ import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
 import java.rmi.RemoteException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Scanner;
 
 public class AuctionClient {
 
     private static LamportClock clock;
+    private static final List<Event> eventLog =
+            new ArrayList<>();
+
+    private static synchronized void logEvent(String description) {
+        Event event = new Event(
+                clock.getProcessId(),
+                description,
+                clock.getClock()
+        );
+        eventLog.add(event);
+        System.out.println(event);
+    }
 
     static class ClientCallback
             extends UnicastRemoteObject
@@ -22,6 +36,7 @@ public class AuctionClient {
                 throws RemoteException {
 
             clock.receiveEvent(update.getTimestamp());
+            logEvent("Bid Update Received");
 
             String[] parts = update.getContent().split("\\|", 2);
 
@@ -38,6 +53,7 @@ public class AuctionClient {
                 throws RemoteException {
 
             clock.receiveEvent(result.getTimestamp());
+            logEvent("Auction Result Received");
 
             System.out.println(
                     "\n========== AUCTION RESULT =========="
@@ -69,6 +85,7 @@ public class AuctionClient {
             clock = new LamportClock(bidderId);
 
             clock.tick();
+            logEvent("Client Initialized");
 
             Registry registry =
                     LocateRegistry.getRegistry("localhost", 1099);
@@ -88,6 +105,7 @@ public class AuctionClient {
                     callback,
                     joinTimestamp
             );
+            logEvent("Join Request Sent");
 
             System.out.println("Successfully joined the auction.");
 
@@ -99,12 +117,15 @@ public class AuctionClient {
             );
 
             clock.receiveEvent(status.getTimestamp());
+            logEvent("Initial Status Received");
 
             String[] statusParts =
-                    status.getContent().split("\\|", 2);
+                    status.getContent().split("\\|");
 
-            System.out.println("\nCurrent Highest Bid: Rs. "
-                    + statusParts[1]);
+            System.out.println("\nItem: " + statusParts[0]
+                    + " | Current Highest Bid: Rs. " + statusParts[1]
+                    + " | Highest Bidder: " + statusParts[2]
+                    + " | Active: " + statusParts[3]);
 
             // Bidder interaction
             while (true) {
@@ -112,7 +133,9 @@ public class AuctionClient {
                 System.out.println("\n========== AUCTION MENU ==========");
                 System.out.println("1. Place Bid");
                 System.out.println("2. Check Auction Status");
-                System.out.println("3. Exit");
+                System.out.println("3. End Auction");
+                System.out.println("4. View Event Logs");
+                System.out.println("5. Exit");
                 System.out.print("Enter choice: ");
 
                 String choice = scanner.nextLine().trim();
@@ -145,10 +168,12 @@ public class AuctionClient {
                             bidTimestamp
                     );
 
+                    logEvent("Bid Submitted: Rs. " + amount);
                     Message response =
                             auctionService.placeBid(bid);
 
                     clock.receiveEvent(response.getTimestamp());
+                    logEvent("Bid Response Received");
 
                     System.out.println(
                             "\nServer Response: " + response.getContent()
@@ -162,19 +187,46 @@ public class AuctionClient {
                             auctionService.getAuctionStatus(timestamp);
 
                     clock.receiveEvent(currentStatus.getTimestamp());
+                    logEvent("Auction Status Received");
 
                     String[] parts =
-                            currentStatus.getContent().split("\\|", 2);
+                            currentStatus.getContent().split("\\|");
 
-                    System.out.println(
-                            "\nHighest Bidder: " + parts[0]
-                    );
-
-                    System.out.println(
-                            "Highest Bid: Rs. " + parts[1]
-                    );
+                    System.out.println("\nItem: " + parts[0]);
+                    System.out.println("Highest Bid: Rs. " + parts[1]);
+                    System.out.println("Highest Bidder: " + parts[2]);
+                    System.out.println("Auction Active: " + parts[3]);
 
                 } else if (choice.equals("3")) {
+
+                    int timestamp = clock.sendEvent();
+                    logEvent("End Auction Requested");
+
+                    Message endResult =
+                            auctionService.endAuction(timestamp);
+
+                    clock.receiveEvent(endResult.getTimestamp());
+                    logEvent("Auction End Confirmed");
+
+                    System.out.println(
+                            "\nAuction Ended: " + endResult.getContent()
+                    );
+
+                } else if (choice.equals("4")) {
+
+                    System.out.println("\n===== CLIENT EVENT LOG =====");
+                    for (Event event : eventLog) {
+                        System.out.println(event);
+                    }
+
+                    List<Event> serverLog =
+                            auctionService.getServerEventLog();
+                    System.out.println("\n===== SERVER EVENT LOG (ORDERED) =====");
+                    for (Event event : serverLog) {
+                        System.out.println(event);
+                    }
+
+                } else if (choice.equals("5")) {
 
                     System.out.println("Leaving the auction client...");
                     break;

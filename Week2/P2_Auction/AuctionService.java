@@ -1,6 +1,7 @@
 
 import java.rmi.Remote;
 import java.rmi.RemoteException;
+import java.util.List;
 
 public interface AuctionService extends Remote {
 
@@ -17,5 +18,8 @@ public interface AuctionService extends Remote {
         throws RemoteException;
 
     Message endAuction(int timestamp)
+        throws RemoteException;
+
+    List<Event> getServerEventLog()
         throws RemoteException;
 }
